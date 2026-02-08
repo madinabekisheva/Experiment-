@@ -1,0 +1,784 @@
+---
+title: "WI_exper_code"
+format: pdf
+editor: visual
+---
+```{r setup}
+options(repos = c(CRAN = "https://cran.rstudio.com"))
+```
+
+```{r}
+library(tidyverse)
+library(dplyr)
+library(emmeans)
+df <- read_csv("Downloads/WI_SurveyExp_October 6, 2025_08.17.csv")
+df |>
+  mutate(fin = as.numeric(`Finished`)) |>
+  count(fin)
+
+df <- df |>
+  mutate (treatment = `Duration (in seconds)`,
+          strong =`strong _1...38`,
+          strong2 = `strong _1...43`,
+          vulner = `vulner _1...39`,
+          vulner2 = `vulner _1...44`,
+          continue = `continue_1...41`,
+          continue2 = continue_1...45,
+          invest = `invest_1...40`, 
+          invest2 = `invest_1...46`,
+          comply = `comply _1`)
+df <- df |>
+  mutate( pre_gen1 = `pretreat_gen _1`,
+          pre_gen2 = `pretreat_gen _2`,
+          pre_gen3 = `pretreat_gen _3`,
+          pre_gen4 = `pretreat_gen _4`,
+          pre_UK1 = `pretreat_UK _1`,
+          pre_UK2 = `pretreat_UK _2`,
+          pre_UK3 = `pretreat_UK _3`,
+          pre_UK4 = `pretreat_UK _4`,
+          post_gen1 = `posttreat_gen _1`,
+          post_gen2 = `posttreat_gen _2`,
+          post_gen3 = `posttreat_gen _3`,
+          post_gen4 = `posttreat_gen _4`,
+          post_UK1 = `posttreat_UK _1`,
+          post_UK2 = `posttreat_UK _2`,
+          post_UK3 = `posttreat_UK _3`,
+          post_UK4 = `posttreat_UK _4`) |>
+  filter(Condition =="Control"|Condition == "Treatment")
+
+df <- df %>%
+  mutate(
+    ally = factor(ally, ordered = TRUE),
+    trade = factor(trade, ordered = TRUE),
+    regime = factor(regime, ordered = TRUE),
+    economy = factor(economy, ordered = TRUE),
+    alliance = factor(alliance, ordered = TRUE),
+    Condition = as.factor(Condition),
+    Condition2 = as.factor(Condition2),
+    strong = as.numeric(strong, na.rm = T),
+    strong2 = as.numeric(strong2, na.rm = T),
+    vulner = as.numeric(vulner, na.rm = T),
+    vulner2 = as.numeric(vulner2, na.rm = T),
+    continue = as.numeric (continue, na.rm = T),
+    continue2 = as.numeric (continue2, na.rm = T),
+    invest = as.numeric (invest, na.rm = T),
+    invest2 = as.numeric (invest2, na.rm = T),
+    comply = as.numeric(comply, na.rm = T)) 
+summary(df$trade)
+
+df <- df |>
+  mutate (pre_comb1 = coalesce(pre_UK1, pre_gen1),
+pre_comb2 = coalesce(pre_UK2, pre_gen2),
+pre_comb3 = coalesce(pre_UK3, pre_gen3),
+pre_comb4 = coalesce(pre_UK4, pre_gen4),
+post_comb1 = coalesce(post_UK1, post_gen1),
+post_comb2 = coalesce(post_UK2, post_gen2),
+post_comb3 = coalesce(post_UK3, post_gen3),
+post_comb4 = coalesce(post_UK4, post_gen4),
+gender = as.numeric(gender),
+educ = as.numeric(educ),
+age = as.numeric(age),
+pre_comb1 = as.numeric(pre_comb1),
+pre_comb2 = as.numeric(pre_comb2),
+pre_comb3 = as.numeric(pre_comb3),
+pre_comb4 = as.numeric(pre_comb4)) 
+
+df |>
+  group_by(Condition, Condition2) |>
+  filter(!is.na(Condition2))|>
+  summarise(strong = mean(strong, na.rm = T),
+            strong2 = mean(strong2, na.rm = T),
+            vulner = mean(vulner, na.rm = T),
+            vulner2 = mean(vulner2, na.rm = T),
+            continue = mean(continue, na.rm = T),
+            continue2 = mean(continue2, na.rm = T),
+            invest = mean(invest, na.rm = T),
+            invest2 = mean(invest2, na.rm = T),
+            comply = mean(comply, na.rm = T)) |>
+  knitr::kable()
+
+levels(df$Condition) <- c("Decentralized","Centralized")
+levels(df$Condition2) <- c("No threat", "Threat")
+
+library(tidyverse)
+
+df_clean <- df |>
+  mutate(check = case_when(postatten == "1" & Condition == "Centralized" ~ 1,
+                           postatten == "2"|postatten == "3" & Condition == "Decentralized" ~ 0
+         )) |>
+  filter(!is.na(check))
+
+df |>
+  group_by(Condition, Condition2) |>
+  summarize(num = n())
+df_clean |>
+  group_by(Condition, Condition2) |>
+  summarize(
+    mean_age = mean(age, na.rm = TRUE),
+    female = mean(gender == "2", na.rm = TRUE),
+    college = mean(educ >= "4", na.rm = TRUE)
+  )
+
+df$passed_attention <- ifelse(df$id %in% df_clean$id, 1, 0)
+
+summary(glm(passed_attention ~ Condition * Condition2,
+    data = df,
+    family = binomial))
+
+
+df_clean <- df_clean |>
+ mutate(pID = if_else(partyID == "1"| partyID == "7",1,0),
+        gend = case_when(gender == 1 ~ 1,
+                         gender == 4 ~ 2,
+                         gender == 5 ~ 0,
+                         gender == 6 ~ 0))
+```
+
+
+Covariate balance
+```{r}
+df_bal <- df_clean |>
+  mutate(
+    cell = interaction(Condition, Condition2, sep = " × ")
+  )
+
+covariates <- c("age", "pID", "educ", "gend")
+
+pooled_sd_df <- df_bal |>
+  summarize(across(all_of(covariates), ~ sd(.x, na.rm = TRUE))) |>
+  pivot_longer(everything(),
+               names_to = "covariate",
+               values_to = "pooled_sd")
+
+mean_diff_df <- df_bal |>
+  select(cell, all_of(covariates)) |>
+  pivot_longer(-cell,
+               names_to = "covariate",
+               values_to = "value") |>
+  group_by(covariate, cell) |>
+  summarize(mean = mean(value, na.rm = TRUE), .groups = "drop") |>
+  group_by(covariate) |>
+  summarize(
+    max_diff = max(mean) - min(mean),
+    .groups = "drop"
+  )
+balance_df <- mean_diff_df |>
+  left_join(pooled_sd_df, by = "covariate") |>
+  mutate(smd = max_diff / pooled_sd)
+ggplot(balance_df, aes(x = smd, y = covariate)) +
+  geom_point(size = 2) +
+  geom_vline(xintercept = 0.1, linetype = "dashed") +
+  labs(
+    x = "Maximum Standardized Mean Difference Across Cells",
+    y = NULL,
+    title = "Covariate Balance Across 2×2 Experimental Conditions"
+  ) +
+  theme_minimal()
+summary(
+  lm(
+    as.numeric(cell) ~ age + pID +gend + educ,
+    data = df_bal
+  )
+)
+```
+
+
+
+
+```{r}
+
+
+df_long <- df %>%
+  pivot_longer(
+    cols = c(comply, strong2, vulner2, continue2, invest2),
+    names_to = "dv",
+    values_to = "value"
+  )
+
+df_long1 <- df %>%
+   pivot_longer(
+        cols = c(strong, vulner, continue, invest,strong2, vulner2, continue2, invest2),
+       names_to = "dv",
+         values_to = "value"
+       )
+
+  # Quick density plot by treatment
+   ggplot(df_long1, aes(x = value, fill = Condition)) +
+    geom_density(alpha = 0.4) +
+    facet_wrap(~dv, scales = "free") +
+     theme_minimal()
+   
+   
+
+# Run regression models for each DV
+models <- df_long %>%
+  group_by(dv) %>%
+  do(model = lm(value ~ Condition*Condition2, data = .))
+
+results <- df_long %>%
+  group_by(dv) %>%
+  nest() %>%
+  mutate(
+    model = map(data, ~ lm(value ~ Condition*Condition2+trade+Condition2*ally+regime+Condition*economy, data = .)),
+    tidy_model = map(model, broom::tidy)
+  ) %>%
+  unnest(tidy_model)
+
+# Inspect results
+print(results)
+results %>%
+  filter(term != "(Intercept)") %>%
+  ggplot(aes(x = term, y = estimate, ymin = estimate - 1.96*std.error,
+             ymax = estimate + 1.96*std.error, color = dv)) +
+  geom_pointrange(position = position_dodge(width = 0.5)) +
+  facet_wrap(~dv, scales = "free_y") +
+  coord_flip() +
+  theme_minimal() +
+  labs(title = "Treatment Effects by Outcome",
+       x = "Coefficient", y = "Estimate (95% CI)")
+
+library(ggplot2)
+
+
+df_plot <- df %>%
+  group_by(Condition, Condition2) %>%
+  summarize(observed = mean(continue2, na.rm = TRUE)) %>%
+  ungroup()
+
+df_plot <- df_plot %>%
+  mutate(rational = case_when(
+    Condition == 2 & Condition2 == 2 ~ 2,
+    Condition == 1 & Condition2 == 2 ~ 1.2,
+    TRUE ~ 0
+  ))
+df_plot$treatment <- factor(paste0("Cen:", df_plot$Condition, "_Thr:", df_plot$Condition2))
+
+ggplot(df_plot, aes(x = treatment)) +
+  geom_bar(aes(y = observed, fill = "Observed"), stat = "identity", position = "dodge") +
+  geom_point(aes(y = rational, color = "Rational"), size = 3) +
+  geom_line(aes(y = rational, group = 1, color = "Rational"), linetype = "dashed") +
+  labs(x = "Treatment Condition", y = "Behavioral Response",
+       title = "Observed vs. Rational Responses to Threat and Network Centrality") +
+  scale_fill_manual(name = "", values = c("Observed" = "steelblue")) +
+  scale_color_manual(name = "", values = c("Rational" = "gray50")) +
+  theme_minimal(base_size = 14)
+
+
+library(ggplot2)
+library(dplyr)
+
+results %>%
+  filter(term != "(Intercept)") %>%
+  ggplot(aes(x = estimate, y = term, xmin = estimate - 1.96*std.error,
+             xmax = estimate + 1.96*std.error, color = dv)) +
+  geom_pointrange() +
+  facet_wrap(~dv, scales = "free_y") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray50") +
+  theme_minimal(base_size = 14) +
+  labs(title = "Treatment Effects by Outcome",
+       x = "Estimate (95% CI)", y = "Coefficient") +
+  theme(legend.position = "none")
+library(stringr)
+df_clean <- df_clean |>
+  mutate(brex = case_when(brexit == "1" ~ 1, #leave the EU
+                          brexit == "2" ~ 0, #remain
+                          TRUE~ NA),
+         gen = if_else (gender== 1,1,0), #baseline is female
+         educ = as.numeric(educ),
+         party = if_else(partyID == "1" | partyID == "5", 1,0), #baseline is left-wing
+         inet_use = sapply(strsplit(inet_use, ","), length))
+
+```
+
+
+```{r}
+
+# for gender
+m_gender <- lm(continue2 ~ Condition * Condition2*gender, data = df_clean)
+summary(m_gender)
+df_clean$educ <- as.numeric(df_clean$educ)
+m_brex <- lm(invest2 ~ Condition *Condition2*brex, data = df_clean)
+summary(m_brex)
+m_party <- lm(comply ~ Condition * Condition2*party, data = df_clean)
+summary(m_party)
+m_inet <- lm(vulner ~ Condition *inet_use, data = df_clean)
+summary(m_inet)
+
+# marginal means for brexit voters on investing 
+emm_brex <- emmeans(m_brex, ~ Condition *Condition2| brex)
+brex_df <- as.data.frame(emm_brex)
+ggplot(brex_df, aes(x = Condition2, y = emmean, fill = Condition)) +
+  geom_col(position = position_dodge()) +
+  facet_wrap(~ brex) +
+  geom_errorbar(aes(ymin = emmean - SE, ymax = emmean + SE),
+                position = position_dodge(.9), width = .2) + coord_cartesian(ylim = c(60,90)) +
+  theme_minimal() +
+  labs(title= "Brexit voters' support for investing in a new network")
+
+ 
+# Define favorable subgroup
+fav <- df_clean %>%
+  filter(
+    trade == "low",
+    ally == "an ally",
+    regime == "a democracy",
+    economy == "the top 100")
+
+# Define unfavorable subgroup
+unfav <- df_clean %>%
+  filter(
+    trade == "high",
+    ally == "not an ally",
+    regime == "an autocracy",
+    economy == "the top 5")
+
+fav_effect <- mean(fav$invest2[fav$Condition == "Centralized"]) - mean(fav$invest2[fav$Condition == "Decentralized"])
+unfav_effect <- mean(unfav$invest2[unfav$Condition == "Centralized"]) - mean(unfav$invest2[unfav$Condition ==  "Decentralized"])
+
+data.frame(
+  Scenario = c("Most favorable", "Least favorable"),
+  ATE = c(fav_effect, unfav_effect))
+
+df_clean <- df_clean |>
+  mutate (favorable =  case_when (trade == "low"& ally == "an ally" & 
+                               regime == "a democracy" &economy == "the top 5" ~ 1, 
+                               trade == "high"& ally == "not an ally" & 
+                                 regime == "an autocracy" &economy == "the top 100" ~ 0))
+sum(df_clean$favorable, na.rm = T)
+
+model_interact <- lm(strong ~ Condition *favorable, data = df_clean)
+summary(model_interact)
+emm <- emmeans(model_interact, ~ Condition | favorable)
+emm_df <- as.data.frame(emm)
+
+library(ggplot2)
+ggplot(emm_df, aes(x = Condition, y = emmean, fill = Condition)) +
+  geom_col(position = position_dodge()) +
+  facet_wrap(~ favorable, labeller = labeller(favorable = c("0" = "Unfavorable", "1" = "Favorable"))) +
+  geom_errorbar(aes(ymin = emmean - SE, ymax = emmean + SE),
+                position = position_dodge(.9), width = .2) +
+  theme_minimal() + coord_cartesian(ylim = c(20,60)) +
+  labs(title= "Predicted perceived strength before WI")
+
+#for models after threat
+model_interact <- lm(invest2 ~ Condition *Condition2*favorable, data = df_clean)
+summary(model_interact)
+emm <- emmeans(model_interact, ~ Condition*Condition2 | favorable)
+emm_df <- as.data.frame(emm)
+
+library(ggplot2)
+ggplot(emm_df, aes(x = Condition, y = emmean, fill = Condition2)) +
+  geom_col(position = position_dodge()) +
+  facet_wrap(~ favorable, labeller = labeller(favorable = c("0" = "Unfavorable", "1" = "Favorable"))) +
+  geom_errorbar(aes(ymin = emmean - SE, ymax = emmean + SE),
+                position = position_dodge(.9), width = .2) +
+  theme_minimal() + coord_cartesian(ylim = c(40,100)) +
+  labs(title= "Predicted support for investing in a domestic network after WI")
+
+
+plot(df_clean$vulner, df_clean$vulner2)
+df_clean <- df_clean |>
+  mutate(vulner_dif = vulner2 - vulner, 
+         strong_dif = strong2 - strong, 
+         cont_dif = continue2 - continue, 
+         inv_dif = invest2 - invest)
+dif_vlr <- lm(vulner_dif ~ Condition*Condition2, data = df_clean)
+summary(dif_vlr)
+ggplot()
+#change in vulnerability was affected by threat additional 6 points in vulnerability
+#if upon disagreement, the country threatened the other. But centralization seem to matter too:
+#additional three points to change in vulnerability when they are in a centralized network 
+#significant at 90% conf. level. 
+dif_str <- lm(strong_dif ~ Condition*Condition2, data = df_clean)
+summary(dif_str)
+dif_cont <- lm(cont_dif ~ Condition*Condition2, data = df_clean)
+summary(dif_cont)
+dif_inv <- lm(inv_dif ~ Condition*Condition2, data = df_clean)
+summary(dif_inv)
+
+# Suppose you have a list of your models:
+models_dif <- list(dif_vlr, dif_str,  dif_cont, dif_inv)
+
+# Names for dependent variables
+dv_names <- paste0("DV", seq_along(models_dif)) # automatically matches length
+
+dv_labels <- c(
+  DV1 = "Perception of vulnerability",
+  DV2 = "Perception of strength",
+  DV3 = "Support for continued trade",
+  DV4 = "Support for investing in a new network"
+)
+
+
+# Extract emmeans for each model
+emm_list <- map2(models_dif, dv_names, ~ {
+  emm <- emmeans(.x, ~ Condition * Condition2)
+  summary(emm) %>%
+    as.data.frame() %>%
+    mutate(DV = .y)
+})
+emm_all <- bind_rows(emm_list)
+
+
+ggplot(emm_all, aes(x = Condition, y = emmean, color = Condition, fill = Condition2)) +
+  geom_point(position = position_dodge(0.3), size = 3)  +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL),
+                width = 0.1, linewidth = 0.6,
+                position = position_dodge(0.3)) +
+  facet_wrap(~ DV, scales = "free_y", labeller = labeller(DV = dv_labels)) +
+  scale_color_brewer(palette = "Set1") +   # colorblind-friendly
+  theme_minimal(base_size = 14) +          # slightly larger text
+  theme(
+    panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+    panel.grid.minor = element_blank(),
+    strip.text = element_text(face = "bold", size = 13),
+    axis.title = element_text(face = "bold"),
+    legend.title = element_blank(),
+    legend.position = "top"
+  ) +
+  labs(y = "Estimated Mean ± 95% CI", title = "Difference in DVs between Round 1 vs. Round 2 with ± 95% CI")
+
+
+
+library(ggplot2)
+ggplot(df_clean, aes(x = Condition2, y = cont_dif, color = Condition, group = Condition)) +
+  stat_summary(fun = mean, geom = "line") +
+  stat_summary(fun = mean, geom = "point") +
+  theme_minimal() +
+  labs(y = "Outcome", x = "Threat condition")
+
+
+model_interact <- lm(continue2 ~ Condition *Condition2*favorable, data = df_clean)
+summary(model_interact)
+
+# predicted support for cont trade in favorable and unfavorable confitions
+library(emmeans)
+emm <- emmeans(model_interact, ~ Condition * Condition2 | favorable)
+emm_df <- as.data.frame(emm)
+summary(contrast(emm, method = "revpairwise"))
+library(ggplot2)
+ggplot(emm_df, aes(x = Condition2, y = emmean, fill = Condition)) +
+  geom_col(position = position_dodge()) +
+  facet_wrap(~ favorable, labeller = labeller(favorable = c("0" = "Unfavorable", "1" = "Favorable"))) +
+  geom_errorbar(aes(ymin = emmean - SE, ymax = emmean + SE),
+                position = position_dodge(.9), width = .2) +
+  theme_minimal() +
+  labs(title= "Predicted support for continuing cooperation")
+
+library(emmeans)
+
+
+df_clean |>
+  group_by(Condition, Condition2) |>
+  summarize(num = n())
+
+df|>
+  group_by(Condition, Condition2) |>
+  summarise(count = n())
+mod_str <- lm(strong ~ Condition, data = df_clean)
+mod_str <- lm(strong ~ Condition, data = df_clean)
+mod_vlr <- lm(vulner ~ Condition, data = df_clean)
+mod_cont <- lm(continue ~ Condition, data = df_clean)
+mod_inv <- lm(invest ~ Condition, data = df_clean)
+summary(mod_str)
+summary(mod_vlr)
+summary(mod_cont)
+summary(mod_inv)
+
+mod_str2 <- lm(strong2 ~ Condition*Condition2 , data = df_clean)
+mod_vlr2 <- lm(vulner2 ~ Condition* Condition2, data = df_clean)
+mod_cont2 <- lm(continue2 ~ Condition*Condition2, data = df_clean)
+mod_inv2 <- lm(invest2 ~ Condition*Condition2, data = df_clean)
+summary(mod_str2)
+summary(mod_vlr2)
+summary(mod_cont2)
+summary(mod_inv2)
+
+typeof(df$trade)
+
+
+mod_vlr <- lm(vulner ~ Condition + trade + ally+ economy + regime, data = df_clean)
+summary(mod_vlr)
+mod_str <- lm(strong ~ Condition + trade + ally+ economy + regime, data = df_clean)
+summary(mod_str)
+mod_cont <- lm(continue ~ Condition + trade + ally+ economy+ + regime, data = df_clean)
+
+mod_inv <- lm(invest ~ Condition + trade + ally+ economy+ alliance + regime, data = df_clean)
+summary(mod_inv)
+
+
+
+mod_str2 <- lm(strong2 ~ Condition*Condition2 + trade + ally+ economy+ alliance + regime, data = df_clean)
+summary(mod_str2)
+
+mod_vlr2 <- lm(vulner2 ~ Condition*Condition2 + trade + ally+ economy+ alliance + regime, data = df_clean)
+summary(mod_vlr2)
+
+mod_cont2 <- lm(continue2 ~ Condition*Condition2 + trade + ally+ economy+ alliance + regime, data = df_clean)
+summary(mod_cont2)
+
+mod_inv2 <- lm(invest2 ~ Condition*Condition2 + trade + ally+ economy+ alliance + regime, data = df_clean)
+summary(mod_inv2)
+mod_comply <- lm(comply ~ Condition*Condition2 + trade + ally+ economy+ alliance + regime, data = df_clean)
+summary(mod_comply)
+mod_inv2_vlr2 <- lm(invest2 ~ vulner2+Condition*Condition2 + trade + ally+ economy+ alliance + regime, data = df_clean)
+summary(mod_inv2_vlr2)
+library(interactions)
+interact_plot(mod_comply, pred = Condition, modx = Condition2)
+
+
+
+
+mod_vlr2 <- lm(vulner2 ~ Condition + Condition2+ Condition*Condition2 + trade + ally+ economy+ alliance + regime + pre_comb1 + pre_comb2 + pre_comb3 + pre_comb4 +gender + brex+educ, data = df_clean)
+summary(mod_vlr2)
+
+interact_plot(mod_vlr2, pred = Condition, modx = Condition2)
+interact_plot(mod_str2, pred = Condition2, modx = Condition)
+cat_plot(mod_cont2, pred = Condition2, modx = Condition)
+interact_plot(mod_inv2, pred = Condition2, modx = Condition)
+ggplot(mod_comply, aes(x = Condition2, y = comply, color = Condition)) +
+  geom_boxplot( size = .8) + ylim(c(10,75)) + labs(x = "Threat Condition", y = "Compliance level", 
+                                                   title = "Effect of two treatments on compliance") + 
+  scale_color_discrete(labels = c("Control" = "Decentralized","Treatment" = "Centralized")) + theme_minimal()
+
+ggplot(mod_cont2, aes(x = Condition2, y = continue2, color = Condition)) +
+  geom_boxplot( size = .8) + ylim(c(10,75)) + labs(x = "Threat Condition", y = "Support level", 
+                                                   title = "Effect of two treatments on support for continued trade") + 
+  scale_color_discrete(labels = c("Control" = "Decentralized","Treatment" = "Centralized")) + theme_minimal()
+
+ggplot(mod_inv2, aes(x = Condition2, y = invest2, color = Condition)) +
+  geom_boxplot( size = .8) + ylim(c(10,75)) + labs(x = "Threat Condition", y = "Support level", 
+                                                   title = "Effect of two treatments on support for investing in a new network") + 
+  scale_color_discrete(labels = c("Control" = "Decentralized","Treatment" = "Centralized")) + theme_minimal()
+
+
+mod_cont2 <- lm(continue2 ~ Condition + Condition2+ Condition * Condition2, data = df)
+summary(mod_cont2)
+
+df <- df |>
+  mutate(str_dif = strong2- strong,
+         vlr_dif = vulner2 -vulner)
+mod_comply <- lm(comply ~ Condition * Condition2 + vlr_dif + str_dif, data = df)
+summary(mod_comply)
+mod_inv2 <- lm(invest2 ~  Condition * Condition2 + vlr_dif+str_dif, data = df)
+summary(mod_inv2)
+#10 points increase in vulnerability increases the likelihood of investment by 1 point, 
+#10 point decrease in stength increases the likelihood of investment by .8. 
+# both are significant, showing that, indeed, the mechanism is working as predicted
+#when countre
+mod_str2 <- lm(strong2 ~ Condition * Condition2, data = df)
+summary(mod_str2)
+mod_vlr2 <- lm(vulner2 ~ Condition * Condition2, data = df)
+summary(mod_vlr2)
+mod_cont2 <- lm(continue2 ~ Condition * Condition2+ vlr_dif+str_dif, data = df)
+summary(mod_cont2)
+#when strength decreases by 10 points, the likelihood to continue decreases by 1.9 points
+#when vulnerability increases by 10, the likelihood to continue trade increases by almost 1 point. 
+
+
+summary(mod_vlr2)
+
+library(ggplot2)
+
+
+
+
+mod_cont2 <- lm(continue2 ~ Condition * Condition2 + trade + ally+ economy+ alliance + regime, data = df_clean)
+summary(mod_cont2)
+mod_str2 <- lm(strong2 ~ Condition * Condition2 + trade + ally+ economy+ alliance + regime, data = df_clean)
+mod_vlr2 <- lm(vulner2 ~ Condition * Condition2 + trade + ally+ economy+ alliance + regime, data = df_clean)
+mod_inv2 <- lm(invest2 ~ Condition * Condition2 + trade + ally+ economy+ alliance + regime, data = df_clean)
+mod_comply <- lm(comply ~ Condition * Condition2 + trade + ally+ economy+ alliance + regime, data = df_clean)
+
+
+cat_plot(mod_cont2, pred = Condition, modx = Condition2,main.title = "Interaction Plot for Continued Trade",x.label = "Centralized Network Treatment",modx.labels = c("Threat","No threat"))
+interact_plot(mod_cont2, pred = Condition, modx = Condition2,main.title = "Interaction Plot for Continued Trade",x.label = "Centralized Network Treatment")
+library(emmeans)
+library(ggplot2)
+
+
+
+library(emmeans)
+library(dplyr)
+library(purrr)
+
+# Suppose you have a list of your models:
+models <- list(mod_vlr2, mod_str2,  mod_cont2, mod_inv2, mod_comply)
+
+# Names for dependent variables
+dv_names <- paste0("DV", seq_along(models))  # automatically matches length
+dv_labels <- c(
+  DV1 = "Perception of vulnerability",
+  DV2 = "Perception of strength",
+  DV3 = "Support for continued trade",
+  DV4 = "Support for investing in a new network",
+  DV5 = "Likelihood of compliance"
+)
+
+# Extract emmeans for each model
+emm_list <- map2(models, dv_names, ~ {
+  emm <- emmeans(.x, ~ Condition * Condition2)
+  summary(emm) %>%
+    as.data.frame() %>%
+    mutate(DV = .y)
+})
+emm_all <- bind_rows(emm_list) 
+emm_all <- emm_all |> mutate(DV = case_when (DV == "DV1" ~ "Perception of vulnerability",
+                                  DV == "DV2" ~ "Perception of strength",
+                                  DV == "DV3" ~ "Support for continued trade",
+                                  DV == "DV4" ~ "Support for investing in a new network",
+                                  DV == "DV5" ~ "Likelihood of compliance" ))
+
+emm_all_table  <- as.tibble(emm_all)
+emm_all_table
+library(ggplot2)
+
+library(ggplot2)
+
+ggplot(emm_all, aes(x = Condition, y = emmean, 
+                    color = Condition2, group = Condition2)) +
+  geom_point(position = position_dodge(0.3), size = 2.5) +
+  geom_line(position = position_dodge(0.3), linewidth = 0.7) +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL),
+                width = 0.15, linewidth = 0.5,
+                position = position_dodge(0.3)) +
+  facet_wrap(~ DV, scales = "free_y", labeller = labeller(DV = dv_labels)) +
+  scale_color_brewer(palette = "Set1") +   # colorblind-friendly
+  theme_minimal(base_size = 14) +          # slightly larger text
+  theme(
+    panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+    panel.grid.minor = element_blank(),
+    strip.text = element_text(face = "bold", size = 13),
+    axis.title = element_text(face = "bold"),
+    legend.title = element_blank(),
+    legend.position = "top"
+  ) +
+  labs( y = "Estimated Mean ± 95% CI", title = "Estimated Average of DVs After Threat")
+
+```
+
+
+```{r}
+# Suppose you have a list of your models:
+models_1 <- list(mod_vlr, mod_str,  mod_cont, mod_inv)
+
+# Names for dependent variables
+dv_names <- paste0("DV", seq_along(models_1))  # automatically matches length
+
+dv_labels <- c(
+  DV1 = "Perception of vulnerability",
+  DV2 = "Perception of strength",
+  DV3 = "Support for continued trade",
+  DV4 = "Support for investing in a new network"
+)
+
+# Extract emmeans for each model
+emm_list <- map2(models_1, dv_names, ~ {
+  emm <- emmeans(.x, ~ Condition )
+  summary(emm) %>%
+    as.data.frame() %>%
+    mutate(DV = .y)
+})
+emm_all <- bind_rows(emm_list)
+library(ggplot2)
+
+library(ggplot2)
+
+ggplot(emm_all, aes(x = Condition, y = emmean, color = Condition)) +
+  geom_point(position = position_dodge(0.3), size = 3)  +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL),
+                width = 0.1, linewidth = 0.6,
+                position = position_dodge(0.3)) +
+  facet_wrap(~ DV, scales = "free_y", labeller = labeller(DV = dv_labels)) +
+  scale_color_brewer(palette = "Set1") +   # colorblind-friendly
+  theme_minimal(base_size = 14) +          # slightly larger text
+  theme(
+    panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+    panel.grid.minor = element_blank(),
+    strip.text = element_text(face = "bold", size = 13),
+    axis.title = element_text(face = "bold"),
+    legend.title = element_blank(),
+    legend.position = "top"
+  ) +
+  labs( y = "Estimated Mean ± 95% CI", title = "Estimated Average of DVs before threat with ± 95% CI")
+
+
+# Plot marginal means with error bars
+plot(emm, comparisons = TRUE) +
+  labs(title = "Marginal Means of Willingness to Continue",
+       x = "Willingness to Continue",
+       y = "Predicted Value")
+
+# Simple effects of Threat within each network type
+emm_simple <- emmeans(mod_cont2, ~ Condition2 | Condition)
+contrast(emm_simple, "pairwise")
+
+
+
+mod_inv2 <- lm(invest2 ~ Condition + Condition2+ Condition* Condition2 + trade + ally+ economy+ alliance + regime + pre_comb1 + pre_comb2 + pre_comb3 + pre_comb4, data = df)
+summary(mod_inv2)
+interact_plot(mod_inv2, pred = Condition, modx = Condition2)
+
+
+mod_comply <- lm(comply ~ Condition + Condition2+ Condition * Condition2 + trade + ally+ economy+ alliance + regime + pre_comb1 + pre_comb2 + pre_comb3 + pre_comb4, data = df)
+summary(mod_comply)
+interact_plot(mod_comply, pred = Condition, modx = Condition2, interval = T)
+
+
+
+# Load libraries
+library(tidyverse)
+library(ggplot2)
+library(sjPlot)        # For regression tables
+library(interactions)  # For interaction plots
+
+# Interaction plot for investment likelihood
+interact_plot(mod_inv2, pred = Condition, modx = Condition2,
+              plot.points = TRUE, interval = TRUE,
+              main.title = "Interaction: Centrality × Threat on Investment Likelihood",
+              x.label = "Network Centrality",
+              y.label = "Investment Likelihood")
+
+
+df_cl <- df_clean %>%
+  mutate(
+    delta_invest = invest2 - invest,
+    delta_strength = strong2 - strong,
+    delta_continue = continue2 - continue, 
+    delta_vulner = vulner2 - vulner
+  )
+
+# Regress difference score on conditions
+mod_del_inv <- lm(delta_invest ~  Condition2, data = df_cl)
+summary(mod_del_inv)
+mod_del_cont <- lm(delta_continue ~ Condition2, data = df_cl)
+summary(mod_del_cont)
+mod_del_str <- lm(delta_strength ~ Condition2, data = df_cl)
+summary(mod_del_str)
+mod_del_vlr <- lm(delta_vulner ~ Condition2, data = df_cl)
+summary(mod_del_vlr)
+
+library(interactions)
+
+
+library(margins)
+
+install.packages("modelsummary")
+
+library(modelsummary)
+
+# Example: Two models
+m1 <- lm(mpg ~ hp + wt, data = mtcars)
+m2 <- lm(mpg ~ hp * wt, data = mtcars)
+
+# Save regression table as image
+modelsummary(list("Strength" = mod_str, "Vulnerability" = mod_vlr, "Continued trade" = mod_cont,"Diversification" = mod_inv),
+             output = "reg_table1.png", stars = T)
+
+modelsummary(list("Strength" = mod_str2, "Vulnerability" = mod_vlr2, "Continued trade" = mod_cont2,"Diversification"  = mod_inv2,"Compliance" = mod_comply),
+              output = "reg_table2.png", stars = T)
+
+
+```
+
+
